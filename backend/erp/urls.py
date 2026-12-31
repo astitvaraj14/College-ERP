@@ -24,8 +24,9 @@ router.register(r'exam-sessions', views.ExamSessionViewSet, basename='examsessio
 router.register(r'system-logs', views.SystemLogViewSet, basename='systemlog')
 
 urlpatterns = [
-    # Health & Keep-Alive
+    # Health & Notifications
     path('health/', views.health_check, name='health_check'),
+    path('notifications/summary/', views.notifications_summary, name='notifications_summary'),
 
     # Auth
     path('auth/login/', views.CustomTokenObtainPairView.as_view(), name='token_obtain'),

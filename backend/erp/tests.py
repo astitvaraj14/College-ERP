@@ -810,3 +810,66 @@ class ERPRBACAndWorkflowTests(TestCase):
                     fmt_read = (fmt_read << 1) | (1 if grid[r][c] else 0)
                 mask_id = ((fmt_read ^ 0x5412) >> 10) & 0b111
                 self.assertEqual(_format_bits(mask_id), fmt_read)
+
+    def test_notifications_unread_badges_for_notices_and_queries(self):
+        """New notices and queries trigger unread counts until since timestamp advances."""
+        from urllib.parse import quote
+        cse = Department.objects.get(code='CSE')
+        subj = Subject.objects.filter(department=cse, semester=5).first()
+        student = User.objects.filter(role='STUDENT', approval_status='APPROVED', department=cse, semester=5, section='A').first()
+
+        # Baseline server timestamp for student and admin
+        self._login(student.usn)
+        base_stu = self.client.get('/api/notifications/summary/').data['server_time']
+
+        self._login('ADM001')
+        base_adm = self.client.get('/api/notifications/summary/').data['server_time']
+
+        # Admin publishes a notice -> student gets unread_notices >= 1, admin gets 0 (own notice)
+        pub = self.client.post('/api/announcements/', {
+            'title': 'Exam Form Deadline',
+            'content': 'Submit exam forms by Friday.',
+            'priority': 'HIGH',
+        }, format='json')
+        self.assertEqual(pub.status_code, 201, pub.content)
+
+        adm_after_pub = self.client.get(f'/api/notifications/summary/?notices_since={quote(base_adm)}&queries_since={quote(base_adm)}')
+        self.assertEqual(adm_after_pub.data['unread_notices'], 0)
+
+        self._login(student.usn)
+        stu_notice = self.client.get(f'/api/notifications/summary/?notices_since={quote(base_stu)}&queries_since={quote(base_stu)}')
+        self.assertGreaterEqual(stu_notice.data['unread_notices'], 1)
+        self.assertEqual(stu_notice.data['unread_queries'], 0)
+
+        # Student creates a query -> student has 0 unread query, admin gets unread_queries >= 1
+        q_res = self.client.post('/api/queries/', {
+            'subject': str(subj.id),
+            'category': 'MARKS_DISCREPANCY',
+            'title': 'Check IA1 total',
+            'description': 'Please verify question 3 marks.',
+        }, format='json')
+        self.assertEqual(q_res.status_code, 201, q_res.content)
+        qid = q_res.data['id']
+
+        stu_after_q = self.client.get(f'/api/notifications/summary/?notices_since={quote(base_stu)}&queries_since={quote(base_stu)}')
+        self.assertEqual(stu_after_q.data['unread_queries'], 0)
+
+        self._login('ADM001')
+        adm_q = self.client.get(f'/api/notifications/summary/?notices_since={quote(base_adm)}&queries_since={quote(base_adm)}')
+        self.assertGreaterEqual(adm_q.data['unread_queries'], 1)
+
+        # Admin marks queries seen and replies -> student gets unread_queries >= 1
+        adm_seen = adm_q.data['server_time']
+        rep = self.client.post(f'/api/queries/{qid}/reply/', {
+            'message': 'Verified and updated.',
+            'status': 'RESOLVED',
+        }, format='json')
+        self.assertEqual(rep.status_code, 200, rep.content)
+
+        adm_after_rep = self.client.get(f'/api/notifications/summary/?notices_since={quote(adm_seen)}&queries_since={quote(adm_seen)}')
+        self.assertEqual(adm_after_rep.data['unread_queries'], 0)
+
+        self._login(student.usn)
+        stu_after_rep = self.client.get(f'/api/notifications/summary/?notices_since={quote(stu_notice.data["server_time"])}&queries_since={quote(base_stu)}')
+        self.assertEqual(stu_after_rep.data['unread_notices'], 0)
+        self.assertGreaterEqual(stu_after_rep.data['unread_queries'], 1)

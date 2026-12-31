@@ -259,6 +259,10 @@ export const systemAPI = {
   logs: (params) => api.get('/system-logs/', { params }),
 };
 
+export const notificationsAPI = {
+  summary: (params) => api.get('/notifications/summary/', { params }),
+};
+
 // ─── Audit Logs ────────────────────────────────────────────────────────
 export const auditAPI = {
   list: (params) => api.get('/audit-logs/', { params }),

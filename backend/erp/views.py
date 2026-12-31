@@ -3,10 +3,11 @@ API Views for the ERP system.
 All views enforce 4-role RBAC at the view, serializer, and queryset level.
 """
 import json
+from datetime import timedelta
 from django.db import connection, transaction
 from django.db.models import Avg, Q
 from django.utils import timezone
-from django.utils.dateparse import parse_date
+from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import viewsets, status, views
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.exceptions import PermissionDenied
@@ -1023,6 +1024,8 @@ class StudentQueryViewSet(viewsets.ModelViewSet):
         if new_status and new_status in dict(StudentQuery.Status.choices):
             query.status = new_status
             query.save()
+        else:
+            query.save(update_fields=['updated_at'])
 
         return Response(StudentQuerySerializer(query).data)
 
@@ -3176,3 +3179,65 @@ def health_check(request):
         },
         status=status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE,
     )
+
+
+def _parse_since_timestamp(raw_val, default_dt):
+    if raw_val:
+        dt = parse_datetime(str(raw_val).strip())
+        if dt is not None:
+            if timezone.is_naive(dt):
+                dt = timezone.make_aware(dt, timezone.get_current_timezone())
+            return dt
+    return default_dt
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, IsApproved])
+def notifications_summary(request):
+    """Lightweight unread notification counts for Notices & Queries scoped by role."""
+    user = request.user
+    now = timezone.now()
+    default_since = now - timedelta(days=7)
+    notices_since = _parse_since_timestamp(request.query_params.get('notices_since'), default_since)
+    queries_since = _parse_since_timestamp(request.query_params.get('queries_since'), default_since)
+
+    notices_qs = Announcement.objects.filter(is_active=True).exclude(created_by=user)
+    if user.role == 'STUDENT':
+        notices_qs = notices_qs.filter(
+            Q(department=user.department) | Q(department__isnull=True),
+            Q(target_semester=user.semester) | Q(target_semester__isnull=True),
+            Q(target_section=user.section) | Q(target_section=''),
+        )
+    unread_notices = notices_qs.filter(created_at__gt=notices_since).count()
+
+    queries_qs = StudentQuery.objects.all()
+    if user.role == 'STUDENT':
+        queries_qs = queries_qs.filter(student=user)
+        unread_queries = (
+            queries_qs.filter(
+                (Q(replies__created_at__gt=queries_since) & ~Q(replies__replied_by=user))
+                | (Q(updated_at__gt=queries_since) & ~Q(status=StudentQuery.Status.OPEN))
+            )
+            .distinct()
+            .count()
+        )
+    elif user.role == 'TEACHER':
+        assigned_subject_ids = user.assigned_subjects.values_list('id', flat=True)
+        sections = [s.upper() for s in (user.assigned_sections or [])]
+        queries_qs = queries_qs.filter(subject_id__in=assigned_subject_ids)
+        if sections and 'ALL' not in sections:
+            queries_qs = queries_qs.filter(student__section__in=sections)
+        unread_queries = queries_qs.filter(created_at__gt=queries_since).count()
+    else:
+        unread_queries = queries_qs.filter(created_at__gt=queries_since).count()
+
+    open_queries = queries_qs.filter(
+        status__in=[StudentQuery.Status.OPEN, StudentQuery.Status.IN_REVIEW]
+    ).count()
+
+    return Response({
+        'unread_notices': unread_notices,
+        'unread_queries': unread_queries,
+        'open_queries': open_queries,
+        'server_time': now.isoformat(),
+    })

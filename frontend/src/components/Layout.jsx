@@ -1,6 +1,8 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { notificationsAPI } from '../api';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import {
   LayoutDashboard, Users, BookOpen, GraduationCap,
   BarChart3, FileText, Bell, Settings, LogOut, Menu, X, Shield,
@@ -79,9 +81,98 @@ const navByRole = {
 export default function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
+  const [unread, setUnread] = useState({ unread_notices: 0, unread_queries: 0 });
+  const serverTimeRef = useRef('');
   const links = navByRole[user?.role] || [];
+
+  const queriesPath = user?.role === 'STUDENT' ? '/queries' : '/query-management';
+  const showsQueries = links.some((l) => l.to === queriesPath);
+  const showsNotices = links.some((l) => l.to === '/announcements');
+
+  const getSeenKey = useCallback(
+    () => (user?.id ? `dbit_notif_seen_${user.id}` : ''),
+    [user?.id]
+  );
+
+  const readSeen = useCallback(() => {
+    const key = getSeenKey();
+    if (!key) return {};
+    try {
+      return JSON.parse(localStorage.getItem(key) || '{}') || {};
+    } catch {
+      return {};
+    }
+  }, [getSeenKey]);
+
+  const markSeen = useCallback(
+    (field, timestampOverride) => {
+      const key = getSeenKey();
+      if (!key) return;
+      const ts = timestampOverride || serverTimeRef.current || new Date().toISOString();
+      const prev = readSeen();
+      localStorage.setItem(key, JSON.stringify({ ...prev, [field]: ts }));
+      setUnread((u) => ({
+        ...u,
+        ...(field === 'notices_since' ? { unread_notices: 0 } : {}),
+        ...(field === 'queries_since' ? { unread_queries: 0 } : {}),
+      }));
+    },
+    [getSeenKey, readSeen]
+  );
+
+  const fetchNotifications = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const seen = readSeen();
+      const { data } = await notificationsAPI.summary({
+        ...(seen.notices_since ? { notices_since: seen.notices_since } : {}),
+        ...(seen.queries_since ? { queries_since: seen.queries_since } : {}),
+      });
+      if (data?.server_time) serverTimeRef.current = data.server_time;
+      const onNotices = location.pathname.startsWith('/announcements');
+      const onQueries =
+        location.pathname.startsWith('/queries') ||
+        location.pathname.startsWith('/query-management');
+      if (onNotices && data?.unread_notices > 0) {
+        markSeen('notices_since', data.server_time);
+      }
+      if (onQueries && data?.unread_queries > 0) {
+        markSeen('queries_since', data.server_time);
+      }
+      setUnread({
+        unread_notices: onNotices ? 0 : data?.unread_notices || 0,
+        unread_queries: onQueries ? 0 : data?.unread_queries || 0,
+      });
+    } catch {
+      // silent background check
+    }
+  }, [user?.id, readSeen, location.pathname, markSeen]);
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
+
+  useRealtimeSync(fetchNotifications, [user?.id, location.pathname], {
+    intervalMs: 12000,
+    enabled: Boolean(user?.id),
+  });
+
+  useEffect(() => {
+    if (!user?.id) return;
+    if (location.pathname.startsWith('/announcements')) {
+      markSeen('notices_since');
+    } else if (
+      location.pathname.startsWith('/queries') ||
+      location.pathname.startsWith('/query-management')
+    ) {
+      markSeen('queries_since');
+    }
+  }, [location.pathname, user?.id, markSeen]);
+
+  const totalUnread = (showsNotices ? unread.unread_notices : 0) + (showsQueries ? unread.unread_queries : 0);
 
   useEffect(() => {
     const handler = (e) => {
@@ -151,23 +242,41 @@ export default function Layout() {
         </div>
 
         <nav className="flex-1 min-h-0 overflow-y-auto ios-scroll py-2 px-2.5 space-y-1">
-          {links.map(({ to, icon: Icon, label }) => (
-            <NavLink
-              key={to}
-              to={to}
-              onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-xl text-[15px] lg:text-sm transition-colors ${
-                  isActive
-                    ? 'bg-blue-50 text-blue-700 font-semibold'
-                    : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 active:bg-slate-100'
-                }`
-              }
-            >
-              <Icon size={18} className="shrink-0" />
-              <span className="truncate">{label}</span>
-            </NavLink>
-          ))}
+          {links.map(({ to, icon: Icon, label }) => {
+            const badgeCount =
+              to === '/announcements'
+                ? unread.unread_notices
+                : to === '/queries' || to === '/query-management'
+                  ? unread.unread_queries
+                  : 0;
+            return (
+              <NavLink
+                key={to}
+                to={to}
+                onClick={() => setSidebarOpen(false)}
+                className={({ isActive }) =>
+                  `flex items-center justify-between gap-2 px-3 py-2.5 lg:py-2 rounded-xl text-[15px] lg:text-sm transition-colors ${
+                    isActive
+                      ? 'bg-blue-50 text-blue-700 font-semibold'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 active:bg-slate-100'
+                  }`
+                }
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon size={18} className="shrink-0" />
+                  <span className="truncate">{label}</span>
+                </span>
+                {badgeCount > 0 && (
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold leading-none rounded-full bg-red-600 text-white">
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  </span>
+                )}
+              </NavLink>
+            );
+          })}
         </nav>
 
         <div className="border-t border-slate-200 p-2.5 pb-[calc(0.625rem+var(--safe-area-bottom))] shrink-0 space-y-1 bg-white">
@@ -200,17 +309,55 @@ export default function Layout() {
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 active:bg-slate-200 text-xs font-semibold"
+              className="relative lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 active:bg-slate-200 text-xs font-semibold"
             >
               <Menu size={18} />
               <span>Menu</span>
+              {totalUnread > 0 && (
+                <span
+                  aria-label={`${totalUnread} unread notifications`}
+                  className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white animate-pulse"
+                />
+              )}
             </button>
             <div className="flex items-center gap-2 lg:hidden min-w-0">
               <img src="/dbit-logo.png" alt="DBIT" className="w-7 h-7 rounded-lg object-contain border border-slate-200 p-0.5 shrink-0" />
               <span className="text-sm font-bold text-slate-800 truncate">DBIT ERP</span>
             </div>
             <div className="flex-1" />
-            <span className="text-xs font-medium text-slate-500 hidden sm:block truncate">{user?.department_name}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {showsQueries && (
+                <Link
+                  to={queriesPath}
+                  aria-label="Queries"
+                  title="Queries"
+                  className="relative p-2 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
+                >
+                  <MessageSquare size={18} />
+                  {unread.unread_queries > 0 && (
+                    <span className="absolute top-1 right-1 flex items-center justify-center min-w-[16px] h-4 px-1 text-[10px] font-bold leading-none text-white bg-red-600 rounded-full ring-2 ring-white">
+                      {unread.unread_queries > 9 ? '9+' : unread.unread_queries}
+                    </span>
+                  )}
+                </Link>
+              )}
+              {showsNotices && (
+                <Link
+                  to="/announcements"
+                  aria-label="Notices"
+                  title="Notices"
+                  className="relative p-2 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
+                >
+                  <Bell size={18} />
+                  {unread.unread_notices > 0 && (
+                    <span className="absolute top-1 right-1 flex items-center justify-center min-w-[16px] h-4 px-1 text-[10px] font-bold leading-none text-white bg-red-600 rounded-full ring-2 ring-white">
+                      {unread.unread_notices > 9 ? '9+' : unread.unread_notices}
+                    </span>
+                  )}
+                </Link>
+              )}
+              <span className="text-xs font-medium text-slate-500 hidden sm:block truncate max-w-[200px] pl-1">{user?.department_name}</span>
+            </div>
           </div>
         </header>
         <main className="flex-1 min-h-0 overflow-y-auto ios-scroll p-3.5 sm:p-4 lg:p-6 pb-[calc(1.5rem+var(--safe-area-bottom))]">
