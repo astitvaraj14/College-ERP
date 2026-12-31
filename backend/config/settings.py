@@ -5,6 +5,7 @@ Supports SQLite locally and PostgreSQL via DATABASE_URL in production.
 import os
 from pathlib import Path
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 try:
     import dj_database_url
@@ -127,14 +128,24 @@ SIMPLE_JWT = {
     'USER_ID_CLAIM': 'user_id',
 }
 
+def _normalize_origin(raw):
+    value = raw.strip().rstrip('/')
+    if not value:
+        return ''
+    parts = urlsplit(value)
+    if parts.scheme and parts.netloc:
+        return f'{parts.scheme}://{parts.netloc}'
+    return value
+
+
 # CORS
 CORS_ALLOWED_ORIGINS = [
-    origin.strip().rstrip('/')
-    for origin in os.environ.get(
+    origin
+    for raw in os.environ.get(
         'CORS_ALLOWED_ORIGINS',
         'http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173',
     ).split(',')
-    if origin.strip()
+    if (origin := _normalize_origin(raw))
 ]
 CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = [
