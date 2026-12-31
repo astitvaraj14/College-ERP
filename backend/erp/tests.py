@@ -143,6 +143,8 @@ class ERPRBACAndWorkflowTests(TestCase):
         }, format='json')
         self.assertEqual(ext_res.status_code, 200, ext_res.content)
         db_mark = Mark.objects.get(student=stu, subject=subj)
+        # (18 + 19 + 17) / 3 + 9 = 27.0
+        self.assertEqual(db_mark.total_internal, 27.0)
         self.assertEqual(db_mark.total, round(db_mark.total_internal + 80, 2))
         self.assertEqual(self.client.get('/api/audit-logs/').status_code, 200)
 
@@ -511,7 +513,7 @@ class ERPRBACAndWorkflowTests(TestCase):
             float(m.total if m.total is not None else ((m.total_internal or 0) + (m.external or 0)))
             for m in Mark.objects.filter(student=stu_a, publish_status='PUBLISHED', subject__semester=stu_a.semester)
         )
-        self.assertEqual(float(me_row['total_marks']), expected_sum)
+        self.assertAlmostEqual(float(me_row['total_marks']), round(expected_sum, 2), places=2)
         self.assertEqual(res.data['my_rank'], me_row['rank'])
 
     def test_notices_pdf_jpg_upload_teacher_and_admin_student_view(self):
@@ -873,3 +875,24 @@ class ERPRBACAndWorkflowTests(TestCase):
         stu_after_rep = self.client.get(f'/api/notifications/summary/?notices_since={quote(stu_notice.data["server_time"])}&queries_since={quote(base_stu)}')
         self.assertEqual(stu_after_rep.data['unread_notices'], 0)
         self.assertGreaterEqual(stu_after_rep.data['unread_queries'], 1)
+
+    def test_cie_uses_avg_of_all_three_ias_plus_components(self):
+        """Final CIE = (IA1 + IA2 + IA3) / 3 + assignment + project + lab."""
+        self._login('TCH001')
+        subj = Subject.objects.get(code='21CS51')
+        stu = User.objects.get(usn='1DB21CS002')
+        res = self.client.post('/api/marks/bulk_save/', {
+            'marks': [{
+                'student_id': str(stu.id),
+                'subject_id': str(subj.id),
+                'ia1': 12,
+                'ia2': 28,
+                'ia3': 25,
+                'assignment': 9,
+                'project': 8,
+                'lab': 10,
+            }]
+        }, format='json')
+        self.assertEqual(res.status_code, 200, res.content)
+        m = Mark.objects.get(student=stu, subject=subj)
+        self.assertEqual(m.total_internal, 48.67)

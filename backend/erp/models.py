@@ -254,14 +254,12 @@ class Mark(models.Model):
 
     def compute_internal(self):
         """
-        Compute CIE score using Best 2 of 3 IAs plus included optional components
-        (Assignment, Project, Lab, Practical), capped to avoid invalid >100% ratios
-        only when all components exceed max_internal? Actually keep exact sum capped at max_internal
-        if max_internal is standard 50, or sum directly when lab/project extend max.
+        Compute CIE score as average of all 3 IAs ((IA1 + IA2 + IA3) / 3)
+        plus included optional components (Assignment, Project, Lab, Practical),
+        capped at subject.max_internal.
         """
-        ias = [x for x in [self.ia1, self.ia2, self.ia3] if x is not None]
-        best_ias = sum(sorted(ias, reverse=True)[:2]) if ias else 0
-        total = best_ias
+        ia_avg = ((self.ia1 or 0) + (self.ia2 or 0) + (self.ia3 or 0)) / 3.0
+        total = ia_avg
         for field in ['assignment', 'project', 'lab', 'practical']:
             val = getattr(self, field)
             if val is not None:

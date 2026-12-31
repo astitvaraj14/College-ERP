@@ -75,10 +75,32 @@ export default function MarksEntry() {
 
   useEffect(() => { loadGrid(); }, [subjectId, section, subjects.length]);
 
-  const updateCell = (idx, field, val) => {
-    const next = [...rows];
-    next[idx] = { ...next[idx], [field]: val };
-    setRows(next);
+  const updateCell = (studentId, field, val) => {
+    setRows((prev) =>
+      prev.map((row) => (row.student_id === studentId ? { ...row, [field]: val } : row))
+    );
+  };
+
+  const currentSubject = subjects.find((s) => s.id === subjectId);
+
+  const computeLiveCie = (r) => {
+    const num = (v) => {
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? n : 0;
+    };
+    const hasAny =
+      r.ia1 !== '' || r.ia2 !== '' || r.ia3 !== '' ||
+      (include.assignment && r.assignment !== '') ||
+      (include.project && r.project !== '') ||
+      (include.lab && r.lab !== '');
+    if (!hasAny) return r.total_internal;
+    const iaAvg = (num(r.ia1) + num(r.ia2) + num(r.ia3)) / 3;
+    const extra =
+      (include.assignment ? num(r.assignment) : 0) +
+      (include.project ? num(r.project) : 0) +
+      (include.lab ? num(r.lab) : 0);
+    const maxInt = currentSubject?.max_internal || 50;
+    return Math.round(Math.min(iaAvg + extra, maxInt) * 100) / 100;
   };
 
   const buildPayloadRow = (r) => ({
@@ -126,7 +148,7 @@ export default function MarksEntry() {
           <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
             <PenLine className="text-blue-600" size={24} /> Internal Marks (CIE) Window
           </h1>
-          <p className="text-xs text-slate-500 mt-1">Best 2 of 3 IAs + included optional components. Individual row or atomic batch save.</p>
+          <p className="text-xs text-slate-500 mt-1">Average of all 3 IAs ((IA-1 + IA-2 + IA-3) / 3) + included Project, Assignment &amp; Lab. Individual row or atomic batch save.</p>
         </div>
         <button onClick={saveAll} disabled={saving || !rows.length}
           className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-lg text-sm font-medium hover:bg-blue-800 disabled:opacity-50">
@@ -178,27 +200,27 @@ export default function MarksEntry() {
                     : `No approved students found in Section ${section} for this subject's semester.`}
                 </td>
               </tr>
-            ) : filtered.map((r, i) => (
+            ) : filtered.map((r) => (
               <tr key={r.student_id} className="hover:bg-slate-50">
                 <td className="px-3 py-2 font-mono font-medium">{r.usn}</td>
                 <td className="px-3 py-2">{r.name}</td>
                 {['ia1', 'ia2', 'ia3'].map((f) => (
                   <td key={f} className="px-2 py-2">
                     <input type="number" step="0.5" min="0" max="50" value={r[f]}
-                      onChange={(e) => updateCell(i, f, e.target.value)}
+                      onChange={(e) => updateCell(r.student_id, f, e.target.value)}
                       className="w-16 px-2 py-1 border rounded text-center text-sm" />
                   </td>
                 ))}
                 {include.assignment && (
-                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.assignment} onChange={(e) => updateCell(i, 'assignment', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
+                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.assignment} onChange={(e) => updateCell(r.student_id, 'assignment', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
                 )}
                 {include.project && (
-                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.project} onChange={(e) => updateCell(i, 'project', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
+                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.project} onChange={(e) => updateCell(r.student_id, 'project', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
                 )}
                 {include.lab && (
-                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.lab} onChange={(e) => updateCell(i, 'lab', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
+                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.lab} onChange={(e) => updateCell(r.student_id, 'lab', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
                 )}
-                <td className="px-3 py-2 font-bold text-blue-700">{r.total_internal}</td>
+                <td className="px-3 py-2 font-bold text-blue-700">{computeLiveCie(r)}</td>
                 <td className="px-3 py-2 text-right">
                   <button onClick={() => saveRow(r)} className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-blue-700 rounded text-xs font-medium">Save</button>
                 </td>
