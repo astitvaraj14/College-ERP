@@ -1,0 +1,11 @@
+# Autonomous DBIT ERP - Backend Dependencies
+django==4.2.*
+djangorestframework>=3.14,<4
+djangorestframework-simplejwt>=5.3,<6
+django-cors-headers>=4.3,<5
+pdfplumber>=0.10,<1
+pypdf>=4,<7
+gunicorn>=21,<24
+whitenoise>=6.5,<7
+dj-database-url>=2,<4
+psycopg2-binary>=2.9,<3

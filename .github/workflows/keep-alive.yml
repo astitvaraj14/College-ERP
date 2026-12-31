@@ -1,0 +1,28 @@
+name: Keep Backend Awake (Every 14 Minutes)
+
+on:
+  schedule:
+    # Pings at :00, :14, :28, :42, :56 every hour (max 14-min interval, staying under Render's 15-min idle timeout)
+    - cron: '*/14 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Django /api/health/ endpoint
+        env:
+          VAR_URL: ${{ vars.BACKEND_HEALTH_URL }}
+          SEC_URL: ${{ secrets.BACKEND_HEALTH_URL }}
+        run: |
+          TARGET_URL="${VAR_URL:-$SEC_URL}"
+          if [ -z "$TARGET_URL" ]; then
+            echo "BACKEND_HEALTH_URL is not configured yet in GitHub Repository Variables or Secrets."
+            echo "Set BACKEND_HEALTH_URL to https://<your-backend>.onrender.com/api/health/ to enable keep-alive."
+            exit 0
+          fi
+
+          echo "Pinging $TARGET_URL ..."
+          curl -fsS --retry 2 --retry-delay 5 --max-time 60 "$TARGET_URL"
+          echo ""
+          echo "Keep-alive ping succeeded."

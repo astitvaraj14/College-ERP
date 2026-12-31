@@ -1,0 +1,212 @@
+import { useState, useEffect } from 'react';
+import { subjectAPI, userAPI, marksAPI } from '../../api';
+import { useAuth } from '../../contexts/AuthContext';
+import toast from 'react-hot-toast';
+import { PenLine, Save, Search } from 'lucide-react';
+
+export default function MarksEntry() {
+  const { user } = useAuth();
+  const [subjects, setSubjects] = useState([]);
+  const [subjectId, setSubjectId] = useState('');
+  const [section, setSection] = useState('A');
+  const [rows, setRows] = useState([]);
+  const [search, setSearch] = useState('');
+  const [include, setInclude] = useState({ assignment: true, project: false, lab: false });
+  const [saving, setSaving] = useState(false);
+
+  const allowedSections = user?.role === 'TEACHER' && user?.assigned_sections?.length
+    ? (user.assigned_sections.includes('ALL') ? ['A', 'B', 'C', 'D'] : user.assigned_sections)
+    : ['A', 'B', 'C', 'D'];
+
+  useEffect(() => {
+    if (allowedSections.length > 0 && !allowedSections.includes(section)) {
+      setSection(allowedSections[0]);
+    }
+  }, [allowedSections.join(','), section]);
+
+  useEffect(() => {
+    subjectAPI.list().then((r) => {
+      const list = r.data.results || r.data || [];
+      setSubjects(list);
+      if (list.length > 0) {
+        setSubjectId(list[0].id);
+        setInclude({
+          assignment: !!list[0].has_assignment,
+          project: !!list[0].has_project,
+          lab: !!list[0].has_lab,
+        });
+      }
+    });
+  }, []);
+
+  const loadGrid = async () => {
+    if (!subjectId) return;
+    const subj = subjects.find((s) => s.id === subjectId);
+    if (subj) {
+      setInclude({ assignment: !!subj.has_assignment, project: !!subj.has_project, lab: !!subj.has_lab });
+    }
+    try {
+      const [uRes, mRes] = await Promise.all([
+        userAPI.list({ role: 'STUDENT', approval_status: 'APPROVED', section, semester: subj?.semester }),
+        marksAPI.list({ subject: subjectId, section }),
+      ]);
+      const students = uRes.data.results || uRes.data || [];
+      const marks = mRes.data.results || mRes.data || [];
+      const markMap = Object.fromEntries(marks.map((m) => [m.student, m]));
+      setRows(students.map((s) => {
+        const m = markMap[s.id] || {};
+        return {
+          student_id: s.id,
+          usn: s.usn,
+          name: s.full_name,
+          ia1: m.ia1 ?? '',
+          ia2: m.ia2 ?? '',
+          ia3: m.ia3 ?? '',
+          assignment: m.assignment ?? '',
+          project: m.project ?? '',
+          lab: m.lab ?? '',
+          total_internal: m.total_internal ?? '—',
+        };
+      }));
+    } catch {
+      toast.error('Failed to load marks grid');
+    }
+  };
+
+  useEffect(() => { loadGrid(); }, [subjectId, section, subjects.length]);
+
+  const updateCell = (idx, field, val) => {
+    const next = [...rows];
+    next[idx] = { ...next[idx], [field]: val };
+    setRows(next);
+  };
+
+  const buildPayloadRow = (r) => ({
+    student_id: r.student_id,
+    subject_id: subjectId,
+    ia1: r.ia1 === '' ? null : parseFloat(r.ia1),
+    ia2: r.ia2 === '' ? null : parseFloat(r.ia2),
+    ia3: r.ia3 === '' ? null : parseFloat(r.ia3),
+    assignment: include.assignment && r.assignment !== '' ? parseFloat(r.assignment) : null,
+    project: include.project && r.project !== '' ? parseFloat(r.project) : null,
+    lab: include.lab && r.lab !== '' ? parseFloat(r.lab) : null,
+  });
+
+  const saveRow = async (r) => {
+    try {
+      await marksAPI.bulkSave([buildPayloadRow(r)]);
+      toast.success(`Saved ${r.usn}`);
+      loadGrid();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Save failed');
+    }
+  };
+
+  const saveAll = async () => {
+    setSaving(true);
+    try {
+      await marksAPI.bulkSave(rows.map(buildPayloadRow));
+      toast.success(`Batch saved ${rows.length} students!`);
+      loadGrid();
+    } catch {
+      toast.error('Batch save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filtered = rows.filter((r) =>
+    !search || r.usn.toLowerCase().includes(search.toLowerCase()) || r.name.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+            <PenLine className="text-blue-600" size={24} /> Internal Marks (CIE) Window
+          </h1>
+          <p className="text-xs text-slate-500 mt-1">Best 2 of 3 IAs + included optional components. Individual row or atomic batch save.</p>
+        </div>
+        <button onClick={saveAll} disabled={saving || !rows.length}
+          className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-lg text-sm font-medium hover:bg-blue-800 disabled:opacity-50">
+          <Save size={16} /> {saving ? 'Saving...' : 'Batch Save All'}
+        </button>
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-4 items-center">
+        <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="px-3 py-2 border rounded-lg text-sm min-w-[220px]">
+          {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} – {s.name}</option>)}
+        </select>
+        <select value={section} onChange={(e) => setSection(e.target.value)} className="px-3 py-2 border rounded-lg text-sm">
+          {allowedSections.map((s) => <option key={s} value={s}>Section {s}</option>)}
+        </select>
+        <div className="relative flex-1 min-w-[180px]">
+          <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter USN / Name..."
+            className="w-full pl-8 pr-3 py-2 border rounded-lg text-sm outline-none" />
+        </div>
+        <div className="flex items-center gap-4 text-xs font-medium text-slate-700">
+          <label className="flex items-center gap-1.5"><input type="checkbox" checked={include.assignment} onChange={(e) => setInclude({ ...include, assignment: e.target.checked })} /> Include Assignment</label>
+          <label className="flex items-center gap-1.5"><input type="checkbox" checked={include.project} onChange={(e) => setInclude({ ...include, project: e.target.checked })} /> Include Project</label>
+          <label className="flex items-center gap-1.5"><input type="checkbox" checked={include.lab} onChange={(e) => setInclude({ ...include, lab: e.target.checked })} /> Include Lab</label>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <table className="w-full text-sm text-left">
+          <thead className="bg-slate-50 border-b text-xs uppercase text-slate-500">
+            <tr>
+              <th className="px-3 py-3">USN</th>
+              <th className="px-3 py-3">Student Name</th>
+              <th className="px-3 py-3">IA-1</th>
+              <th className="px-3 py-3">IA-2</th>
+              <th className="px-3 py-3">IA-3</th>
+              {include.assignment && <th className="px-3 py-3">Assign</th>}
+              {include.project && <th className="px-3 py-3">Project</th>}
+              {include.lab && <th className="px-3 py-3">Lab</th>}
+              <th className="px-3 py-3">CIE Total</th>
+              <th className="px-3 py-3 text-right">Save</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filtered.length === 0 ? (
+              <tr>
+                <td colSpan={10} className="px-4 py-8 text-center text-sm text-slate-500">
+                  {subjects.length === 0
+                    ? 'No subjects assigned to you yet. Ask Admin to assign subjects & sections in User Management.'
+                    : `No approved students found in Section ${section} for this subject's semester.`}
+                </td>
+              </tr>
+            ) : filtered.map((r, i) => (
+              <tr key={r.student_id} className="hover:bg-slate-50">
+                <td className="px-3 py-2 font-mono font-medium">{r.usn}</td>
+                <td className="px-3 py-2">{r.name}</td>
+                {['ia1', 'ia2', 'ia3'].map((f) => (
+                  <td key={f} className="px-2 py-2">
+                    <input type="number" step="0.5" min="0" max="50" value={r[f]}
+                      onChange={(e) => updateCell(i, f, e.target.value)}
+                      className="w-16 px-2 py-1 border rounded text-center text-sm" />
+                  </td>
+                ))}
+                {include.assignment && (
+                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.assignment} onChange={(e) => updateCell(i, 'assignment', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
+                )}
+                {include.project && (
+                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.project} onChange={(e) => updateCell(i, 'project', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
+                )}
+                {include.lab && (
+                  <td className="px-2 py-2"><input type="number" step="0.5" min="0" value={r.lab} onChange={(e) => updateCell(i, 'lab', e.target.value)} className="w-16 px-2 py-1 border rounded text-center text-sm" /></td>
+                )}
+                <td className="px-3 py-2 font-bold text-blue-700">{r.total_internal}</td>
+                <td className="px-3 py-2 text-right">
+                  <button onClick={() => saveRow(r)} className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-blue-700 rounded text-xs font-medium">Save</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
