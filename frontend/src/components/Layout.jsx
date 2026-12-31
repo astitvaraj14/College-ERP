@@ -112,26 +112,37 @@ export default function Layout() {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50">
-      <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-slate-200 flex flex-col transform transition-transform lg:translate-x-0 lg:static lg:inset-auto no-print ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="flex items-center justify-between h-16 px-4 border-b border-slate-200 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/dbit-logo.png"
-              alt="DBIT Logo"
-              className="w-10 h-10 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0"
-            />
-            <div>
-              <h1 className="text-sm font-bold text-slate-800 leading-tight">DBIT ERP</h1>
-              <p className="text-[10px] text-slate-500">Autonomous System</p>
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-slate-50">
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-72 sm:w-64 h-[100dvh] max-h-[100dvh] overflow-hidden bg-white border-r border-slate-200 flex flex-col transform transition-transform duration-200 ease-out lg:translate-x-0 lg:static lg:inset-auto no-print ${
+          sidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+        }`}
+      >
+        <div className="safe-pt border-b border-slate-200 shrink-0 bg-white">
+          <div className="flex items-center justify-between h-16 px-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/dbit-logo.png"
+                alt="DBIT Logo"
+                className="w-10 h-10 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0"
+              />
+              <div className="min-w-0">
+                <h1 className="text-sm font-bold text-slate-800 leading-tight truncate">DBIT ERP</h1>
+                <p className="text-[10px] text-slate-500 truncate">Autonomous System</p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close navigation menu"
+              className="lg:hidden p-2 -mr-1 rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200"
+            >
+              <X size={20} />
+            </button>
           </div>
-          <button onClick={() => setSidebarOpen(false)} className="lg:hidden p-1 rounded hover:bg-slate-100">
-            <X size={20} />
-          </button>
         </div>
 
-        <div className="px-4 py-3 border-b border-slate-100 shrink-0">
+        <div className="px-4 py-3 border-b border-slate-100 shrink-0 bg-slate-50/50">
           <p className="text-sm font-semibold text-slate-800 truncate">{user?.first_name} {user?.last_name}</p>
           <p className="text-xs text-slate-500 font-mono truncate">{user?.usn}</p>
           <span className={`inline-block mt-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full ${roleBadgeColor[user?.role]}`}>
@@ -139,53 +150,70 @@ export default function Layout() {
           </span>
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
+        <nav className="flex-1 min-h-0 overflow-y-auto ios-scroll py-2 px-2.5 space-y-1">
           {links.map(({ to, icon: Icon, label }) => (
             <NavLink
               key={to}
               to={to}
               onClick={() => setSidebarOpen(false)}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-colors ${
+                `flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-xl text-[15px] lg:text-sm transition-colors ${
                   isActive
                     ? 'bg-blue-50 text-blue-700 font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 active:bg-slate-100'
                 }`
               }
             >
-              <Icon size={17} />
-              {label}
+              <Icon size={18} className="shrink-0" />
+              <span className="truncate">{label}</span>
             </NavLink>
           ))}
         </nav>
 
-        <div className="border-t border-slate-200 p-2 shrink-0 space-y-0.5">
+        <div className="border-t border-slate-200 p-2.5 pb-[calc(0.625rem+var(--safe-area-bottom))] shrink-0 space-y-1 bg-white">
           {installPrompt && (
-            <button onClick={handleInstall} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm text-blue-700 bg-blue-50 hover:bg-blue-100 font-medium">
+            <button onClick={handleInstall} className="w-full flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-xl text-sm text-blue-700 bg-blue-50 hover:bg-blue-100 font-medium">
               <Download size={17} /> Install App
             </button>
           )}
           <NavLink to="/profile" onClick={() => setSidebarOpen(false)}
-            className="flex items-center gap-3 px-3 py-2 rounded-xl text-sm text-slate-600 hover:bg-slate-50">
+            className="flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-xl text-[15px] lg:text-sm text-slate-600 hover:bg-slate-50">
             <Settings size={17} /> Profile
           </NavLink>
-          <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm text-red-600 hover:bg-red-50">
+          <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-xl text-[15px] lg:text-sm text-red-600 hover:bg-red-50">
             <LogOut size={17} /> Logout
           </button>
         </div>
       </aside>
 
-      {sidebarOpen && <div className="fixed inset-0 bg-black/30 z-40 lg:hidden" onClick={() => setSidebarOpen(false)} />}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-40 lg:hidden touch-none"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
 
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="h-14 bg-white border-b border-slate-200 flex items-center px-4 lg:px-6 gap-4 no-print shrink-0">
-          <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-1.5 rounded-lg hover:bg-slate-100">
-            <Menu size={20} />
-          </button>
-          <div className="flex-1" />
-          <span className="text-xs font-medium text-slate-500 hidden sm:block">{user?.department_name}</span>
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <header className="safe-pt bg-white border-b border-slate-200 no-print shrink-0">
+          <div className="h-14 flex items-center px-3.5 lg:px-6 gap-3">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 active:bg-slate-200 text-xs font-semibold"
+            >
+              <Menu size={18} />
+              <span>Menu</span>
+            </button>
+            <div className="flex items-center gap-2 lg:hidden min-w-0">
+              <img src="/dbit-logo.png" alt="DBIT" className="w-7 h-7 rounded-lg object-contain border border-slate-200 p-0.5 shrink-0" />
+              <span className="text-sm font-bold text-slate-800 truncate">DBIT ERP</span>
+            </div>
+            <div className="flex-1" />
+            <span className="text-xs font-medium text-slate-500 hidden sm:block truncate">{user?.department_name}</span>
+          </div>
         </header>
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
+        <main className="flex-1 min-h-0 overflow-y-auto ios-scroll p-3.5 sm:p-4 lg:p-6 pb-[calc(1.5rem+var(--safe-area-bottom))]">
           <Outlet />
         </main>
       </div>

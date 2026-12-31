@@ -7,10 +7,30 @@
   --safe-area-right: env(safe-area-inset-right, 0px);
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   @apply bg-slate-50 text-slate-800 antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+.safe-pt {
   padding-top: var(--safe-area-top);
+}
+
+.safe-pb {
   padding-bottom: var(--safe-area-bottom);
+}
+
+.ios-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
 }
 
 /* Custom scrollbar */
