@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from datetime import timedelta
 from urllib.parse import urlsplit
+from corsheaders.defaults import default_headers
 
 try:
     import dj_database_url
@@ -148,6 +149,11 @@ CORS_ALLOWED_ORIGINS = [
     if (origin := _normalize_origin(raw))
 ]
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = (
+    *default_headers,
+    'cache-control',
+    'pragma',
+)
 CSRF_TRUSTED_ORIGINS = [
     origin for origin in CORS_ALLOWED_ORIGINS if origin.startswith(('http://', 'https://'))
 ]
