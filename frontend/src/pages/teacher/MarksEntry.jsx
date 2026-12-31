@@ -13,6 +13,7 @@ export default function MarksEntry() {
   const [search, setSearch] = useState('');
   const [include, setInclude] = useState({ assignment: true, project: false, lab: false });
   const [saving, setSaving] = useState(false);
+  const [savingScale, setSavingScale] = useState(false);
 
   const allowedSections = user?.role === 'TEACHER' && user?.assigned_sections?.length
     ? (user.assigned_sections.includes('ALL') ? ['A', 'B', 'C', 'D'] : user.assigned_sections)
@@ -82,6 +83,22 @@ export default function MarksEntry() {
   };
 
   const currentSubject = subjects.find((s) => s.id === subjectId);
+  const iaScale = currentSubject?.ia_reduced_to || '';
+
+  const handleSelectIaScale = async (targetScale) => {
+    if (!subjectId) return;
+    setSavingScale(true);
+    try {
+      const { data } = await subjectAPI.setIaScale(subjectId, targetScale);
+      setSubjects((prev) => prev.map((s) => (s.id === subjectId ? data : s)));
+      toast.success(`IA average will be reduced to ${targetScale} (${targetScale === 15 ? '× 0.375' : '÷ 1.6'})`);
+      loadGrid();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to update IA reduction setting');
+    } finally {
+      setSavingScale(false);
+    }
+  };
 
   const computeLiveCie = (r) => {
     const num = (v) => {
@@ -95,12 +112,16 @@ export default function MarksEntry() {
       (include.lab && r.lab !== '');
     if (!hasAny) return r.total_internal;
     const iaAvg = (num(r.ia1) + num(r.ia2) + num(r.ia3)) / 3;
+    const iaScore =
+      iaScale === 15 ? iaAvg * 0.375 :
+      iaScale === 25 ? iaAvg / 1.6 :
+      iaAvg;
     const extra =
       (include.assignment ? num(r.assignment) : 0) +
       (include.project ? num(r.project) : 0) +
       (include.lab ? num(r.lab) : 0);
     const maxInt = currentSubject?.max_internal || 50;
-    return Math.round(Math.min(iaAvg + extra, maxInt) * 100) / 100;
+    return Math.round(Math.min(iaScore + extra, maxInt) * 100) / 100;
   };
 
   const buildPayloadRow = (r) => ({
@@ -115,6 +136,10 @@ export default function MarksEntry() {
   });
 
   const saveRow = async (r) => {
+    if (!iaScale) {
+      toast.error('Please select first whether IA is reduced to 25 or 15.');
+      return;
+    }
     try {
       await marksAPI.bulkSave([buildPayloadRow(r)]);
       toast.success(`Saved ${r.usn}`);
@@ -125,6 +150,10 @@ export default function MarksEntry() {
   };
 
   const saveAll = async () => {
+    if (!iaScale) {
+      toast.error('Please select first whether IA is reduced to 25 or 15.');
+      return;
+    }
     setSaving(true);
     try {
       await marksAPI.bulkSave(rows.map(buildPayloadRow));
@@ -148,9 +177,15 @@ export default function MarksEntry() {
           <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
             <PenLine className="text-blue-600" size={24} /> Internal Marks (CIE) Window
           </h1>
-          <p className="text-xs text-slate-500 mt-1">Average of all 3 IAs ((IA-1 + IA-2 + IA-3) / 3) + included Project, Assignment &amp; Lab. Individual row or atomic batch save.</p>
+          <p className="text-xs text-slate-500 mt-1">
+            {iaScale === 15
+              ? 'Formula: ((IA-1 + IA-2 + IA-3) / 3) × 0.375 (reduced to 15) + Assignment + Project + Lab'
+              : iaScale === 25
+                ? 'Formula: ((IA-1 + IA-2 + IA-3) / 3) ÷ 1.6 (reduced to 25) + Assignment + Project + Lab'
+                : 'Select whether IA average is reduced to 25 or 15 before saving marks.'}
+          </p>
         </div>
-        <button onClick={saveAll} disabled={saving || !rows.length}
+        <button onClick={saveAll} disabled={saving || !rows.length || !iaScale}
           className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-lg text-sm font-medium hover:bg-blue-800 disabled:opacity-50">
           <Save size={16} /> {saving ? 'Saving...' : 'Batch Save All'}
         </button>
@@ -163,6 +198,16 @@ export default function MarksEntry() {
         <select value={section} onChange={(e) => setSection(e.target.value)} className="px-3 py-2 border rounded-lg text-sm">
           {allowedSections.map((s) => <option key={s} value={s}>Section {s}</option>)}
         </select>
+        <select
+          value={iaScale}
+          disabled={!subjectId || savingScale}
+          onChange={(e) => e.target.value && handleSelectIaScale(Number(e.target.value))}
+          className={`px-3 py-2 border rounded-lg text-sm font-medium ${!iaScale ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-blue-300 bg-blue-50 text-blue-800'}`}
+        >
+          <option value="" disabled>IA Reduced To (25 or 15)...</option>
+          <option value={25}>Reduce IA to 25 (÷ 1.6)</option>
+          <option value={15}>Reduce IA to 15 (× 0.375)</option>
+        </select>
         <div className="relative flex-1 min-w-[180px]">
           <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter USN / Name..."
@@ -174,6 +219,37 @@ export default function MarksEntry() {
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={include.lab} onChange={(e) => setInclude({ ...include, lab: e.target.checked })} /> Include Lab</label>
         </div>
       </div>
+
+      {currentSubject && !iaScale && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-amber-900">
+              Reduce IA marks for {currentSubject.code} – {currentSubject.name} to 25 or 15?
+            </h3>
+            <p className="text-xs text-amber-800 mt-0.5">
+              Choose first before saving CIE marks: <b>15</b> applies <code>((IA1+IA2+IA3)/3) × 0.375</code>; <b>25</b> applies <code>((IA1+IA2+IA3)/3) ÷ 1.6</code>, then adds Assignment, Project &amp; Lab.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={savingScale}
+              onClick={() => handleSelectIaScale(25)}
+              className="px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              Reduce to 25 (÷ 1.6)
+            </button>
+            <button
+              type="button"
+              disabled={savingScale}
+              onClick={() => handleSelectIaScale(15)}
+              className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              Reduce to 15 (× 0.375)
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
         <table className="w-full text-sm text-left">
@@ -222,7 +298,13 @@ export default function MarksEntry() {
                 )}
                 <td className="px-3 py-2 font-bold text-blue-700">{computeLiveCie(r)}</td>
                 <td className="px-3 py-2 text-right">
-                  <button onClick={() => saveRow(r)} className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-blue-700 rounded text-xs font-medium">Save</button>
+                  <button
+                    onClick={() => saveRow(r)}
+                    disabled={!iaScale}
+                    className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-blue-700 rounded text-xs font-medium disabled:opacity-40"
+                  >
+                    Save
+                  </button>
                 </td>
               </tr>
             ))}

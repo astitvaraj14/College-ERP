@@ -118,6 +118,7 @@ export const subjectAPI = {
   create: (data) => api.post('/subjects/', data),
   update: (id, data) => api.put(`/subjects/${id}/`, data),
   delete: (id) => api.delete(`/subjects/${id}/`),
+  setIaScale: (id, iaReducedTo) => api.post(`/subjects/${id}/set_ia_scale/`, { ia_reduced_to: iaReducedTo }),
 };
 
 // ─── Course Outcomes ───────────────────────────────────────────────────

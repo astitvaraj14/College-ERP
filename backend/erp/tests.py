@@ -877,10 +877,12 @@ class ERPRBACAndWorkflowTests(TestCase):
         self.assertGreaterEqual(stu_after_rep.data['unread_queries'], 1)
 
     def test_cie_uses_avg_of_all_three_ias_plus_components(self):
-        """Final CIE = (IA1 + IA2 + IA3) / 3 + assignment + project + lab."""
+        """Final CIE applies (IA1+IA2+IA3)/3 reduced to 15 (*0.375) or 25 (/1.6) + assignment + project + lab."""
         self._login('TCH001')
         subj = Subject.objects.get(code='21CS51')
         stu = User.objects.get(usn='1DB21CS002')
+
+        # Unconfigured subject uses direct IA average
         res = self.client.post('/api/marks/bulk_save/', {
             'marks': [{
                 'student_id': str(stu.id),
@@ -894,5 +896,22 @@ class ERPRBACAndWorkflowTests(TestCase):
             }]
         }, format='json')
         self.assertEqual(res.status_code, 200, res.content)
-        m = Mark.objects.get(student=stu, subject=subj)
-        self.assertEqual(m.total_internal, 48.67)
+        self.assertEqual(Mark.objects.get(student=stu, subject=subj).total_internal, 48.67)
+
+        # Reduce IA to 15 -> ((12+28+25)/3)*0.375 + 9 + 8 + 10 = 35.12
+        s15 = self.client.post(f'/api/subjects/{subj.id}/set_ia_scale/', {'ia_reduced_to': 15}, format='json')
+        self.assertEqual(s15.status_code, 200, s15.content)
+        self.assertEqual(s15.data['ia_reduced_to'], 15)
+        self.assertEqual(Mark.objects.get(student=stu, subject=subj).total_internal, 35.12)
+
+        # Reduce IA to 25 -> ((12+28+25)/3)/1.6 + 9 + 8 + 10 = 40.54
+        s25 = self.client.post(f'/api/subjects/{subj.id}/set_ia_scale/', {'ia_reduced_to': 25}, format='json')
+        self.assertEqual(s25.status_code, 200, s25.content)
+        self.assertEqual(s25.data['ia_reduced_to'], 25)
+        self.assertEqual(Mark.objects.get(student=stu, subject=subj).total_internal, 40.54)
+
+        # Unassigned subject and students are blocked from changing IA scale
+        other_subj = Subject.objects.get(code='21CS54')
+        self.assertEqual(self.client.post(f'/api/subjects/{other_subj.id}/set_ia_scale/', {'ia_reduced_to': 15}, format='json').status_code, 404)
+        self._login(stu.usn)
+        self.assertEqual(self.client.post(f'/api/subjects/{subj.id}/set_ia_scale/', {'ia_reduced_to': 15}, format='json').status_code, 403)

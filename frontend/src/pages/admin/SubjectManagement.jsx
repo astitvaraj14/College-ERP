@@ -9,7 +9,7 @@ export default function SubjectManagement() {
   const [modal, setModal] = useState(false);
   const [form, setForm] = useState({
     code: '', name: '', department: '', semester: 5, credits: 4,
-    max_internal: 50, max_external: 100, has_assignment: true, has_project: false, has_lab: false,
+    max_internal: 50, max_external: 100, ia_reduced_to: '', has_assignment: true, has_project: false, has_lab: false,
   });
 
   const load = () => {
@@ -28,7 +28,11 @@ export default function SubjectManagement() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      await subjectAPI.create({ ...form, code: form.code.toUpperCase() });
+      await subjectAPI.create({
+        ...form,
+        code: form.code.toUpperCase(),
+        ia_reduced_to: form.ia_reduced_to ? Number(form.ia_reduced_to) : null,
+      });
       toast.success('Subject created');
       setModal(false);
       load();
@@ -87,6 +91,7 @@ export default function SubjectManagement() {
                   {s.has_assignment && <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded">Assign</span>}
                   {s.has_project && <span className="px-1.5 py-0.5 bg-purple-50 text-purple-700 rounded">Project</span>}
                   {s.has_lab && <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded">Lab</span>}
+                  {s.ia_reduced_to && <span className="px-1.5 py-0.5 bg-amber-50 text-amber-800 rounded">IA→{s.ia_reduced_to}</span>}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <button onClick={() => handleDelete(s.id)} className="text-red-500 hover:text-red-700 p-1"><Trash2 size={15} /></button>
@@ -144,6 +149,18 @@ export default function SubjectManagement() {
                 <input type="number" value={form.max_external} onChange={(e) => setForm({ ...form, max_external: +e.target.value })}
                   className="w-full px-2 py-1.5 border rounded-lg text-sm" />
               </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">IA Reduction Target (25 or 15)</label>
+              <select
+                value={form.ia_reduced_to}
+                onChange={(e) => setForm({ ...form, ia_reduced_to: e.target.value })}
+                className="w-full px-3 py-2 border rounded-lg text-sm"
+              >
+                <option value="">Ask on Internal Marks Entry</option>
+                <option value="25">Reduce IA Average to 25 (÷ 1.6)</option>
+                <option value="15">Reduce IA Average to 15 (× 0.375)</option>
+              </select>
             </div>
             <div className="flex gap-4 text-sm">
               <label className="flex items-center gap-1.5"><input type="checkbox" checked={form.has_assignment} onChange={(e) => setForm({ ...form, has_assignment: e.target.checked })} /> Assignment</label>

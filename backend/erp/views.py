@@ -377,6 +377,8 @@ class SubjectViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ('list', 'retrieve'):
             return [IsAuthenticated(), IsApproved()]
+        if self.action == 'set_ia_scale':
+            return [IsTeacherOrAdmin()]
         return [IsAdmin()]
 
     def get_queryset(self):
@@ -398,6 +400,30 @@ class SubjectViewSet(viewsets.ModelViewSet):
         if semester:
             qs = qs.filter(semester=semester)
         return qs
+
+    @action(detail=True, methods=['post'], permission_classes=[IsTeacherOrAdmin])
+    def set_ia_scale(self, request, pk=None):
+        """Set whether (IA1+IA2+IA3)/3 is reduced to 15 (*0.375) or 25 (/1.6) and recompute marks."""
+        subj = self.get_object()
+        if not _teacher_has_subject_access(request.user, subj.id):
+            return Response({'error': 'Forbidden: unassigned subject.'}, status=status.HTTP_403_FORBIDDEN)
+
+        raw_scale = request.data.get('ia_reduced_to')
+        if raw_scale in (None, '', 'null'):
+            scale = None
+        else:
+            try:
+                scale = int(raw_scale)
+            except (TypeError, ValueError):
+                return Response({'error': 'ia_reduced_to must be 15 or 25.'}, status=status.HTTP_400_BAD_REQUEST)
+            if scale not in (15, 25):
+                return Response({'error': 'ia_reduced_to must be 15 or 25.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        subj.ia_reduced_to = scale
+        subj.save(update_fields=['ia_reduced_to'])
+        for m in Mark.objects.filter(subject=subj).select_related('subject'):
+            m.save()
+        return Response(SubjectSerializer(subj).data)
 
 
 # ─── Course Outcome ViewSet ──────────────────────────────────────────────────
@@ -745,6 +771,20 @@ class MarkViewSet(viewsets.ModelViewSet):
         entries = request.data.get('marks', [])
         if not entries:
             return Response({'error': 'No marks data provided.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        ia_reduced_to = request.data.get('ia_reduced_to')
+        if ia_reduced_to not in (None, '', 'null'):
+            try:
+                ia_reduced_to = int(ia_reduced_to)
+            except (TypeError, ValueError):
+                return Response({'error': 'ia_reduced_to must be 15 or 25.'}, status=status.HTTP_400_BAD_REQUEST)
+            if ia_reduced_to not in (15, 25):
+                return Response({'error': 'ia_reduced_to must be 15 or 25.'}, status=status.HTTP_400_BAD_REQUEST)
+            subj_ids = {str(e.get('subject_id')) for e in entries if e.get('subject_id')}
+            for sid in subj_ids:
+                if not _teacher_has_subject_access(request.user, sid):
+                    return Response({'error': 'Forbidden: unassigned subject.'}, status=status.HTTP_403_FORBIDDEN)
+            Subject.objects.filter(id__in=subj_ids).update(ia_reduced_to=ia_reduced_to)
 
         results = []
         for entry in entries:

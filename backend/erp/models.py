@@ -97,6 +97,13 @@ class Subject(models.Model):
     has_project = models.BooleanField(default=False)
     has_lab = models.BooleanField(default=False)
     has_practical = models.BooleanField(default=False)
+    ia_reduced_to = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        choices=[(15, 'Reduced to 15 (* 0.375)'), (25, 'Reduced to 25 (/ 1.6)')],
+        default=None,
+        help_text='Reduce (IA1+IA2+IA3)/3 to 15 (*0.375) or 25 (/1.6) before adding optional components',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -254,12 +261,20 @@ class Mark(models.Model):
 
     def compute_internal(self):
         """
-        Compute CIE score as average of all 3 IAs ((IA1 + IA2 + IA3) / 3)
+        Compute CIE score as average of all 3 IAs ((IA1 + IA2 + IA3) / 3),
+        reduced to 15 (* 0.375) or 25 (/ 1.6) when configured on the Subject,
         plus included optional components (Assignment, Project, Lab, Practical),
         capped at subject.max_internal.
         """
         ia_avg = ((self.ia1 or 0) + (self.ia2 or 0) + (self.ia3 or 0)) / 3.0
-        total = ia_avg
+        reduced_to = getattr(self.subject, 'ia_reduced_to', None)
+        if reduced_to == 15:
+            ia_score = ia_avg * 0.375
+        elif reduced_to == 25:
+            ia_score = ia_avg / 1.6
+        else:
+            ia_score = ia_avg
+        total = ia_score
         for field in ['assignment', 'project', 'lab', 'practical']:
             val = getattr(self, field)
             if val is not None:
