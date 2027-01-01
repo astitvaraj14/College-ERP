@@ -859,6 +859,27 @@ class MarkViewSet(viewsets.ModelViewSet):
 
 
 # ─── PDF / CSV Import ────────────────────────────────────────────────────────
+def _annotate_import_diff(result, matched_subj):
+    usns = [s['usn'].upper() for s in result.get('students', []) if s.get('usn')]
+    existing_users = {u.usn.upper(): u for u in User.objects.filter(usn__in=usns, role='STUDENT')}
+    existing_marks = set()
+    if matched_subj and existing_users:
+        existing_marks = set(
+            Mark.objects.filter(subject=matched_subj, student_id__in=[u.id for u in existing_users.values()])
+            .values_list('student_id', flat=True)
+        )
+    for s in result.get('students', []):
+        u = existing_users.get((s.get('usn') or '').upper())
+        if not u:
+            s['change_type'] = 'UNREGISTERED'
+        elif u.approval_status != 'APPROVED':
+            s['change_type'] = 'PENDING_APPROVAL'
+        elif u.id in existing_marks:
+            s['change_type'] = 'UPDATE'
+        else:
+            s['change_type'] = 'NEW_MARK'
+
+
 @api_view(['POST'])
 @permission_classes([IsTeacherOrAdmin])
 def import_marks_pdf(request):
@@ -888,23 +909,7 @@ def import_marks_pdf(request):
             result['ia_reduced_to'] = matched_subj.ia_reduced_to
             result['max_internal'] = matched_subj.max_internal
 
-        usns = [s['usn'].upper() for s in result.get('students', []) if s.get('usn')]
-        existing_users = {u.usn.upper(): u for u in User.objects.filter(usn__in=usns)}
-        existing_marks = set()
-        if matched_subj and existing_users:
-            existing_marks = set(
-                Mark.objects.filter(subject=matched_subj, student_id__in=[u.id for u in existing_users.values()])
-                .values_list('student_id', flat=True)
-            )
-        for s in result.get('students', []):
-            u = existing_users.get((s.get('usn') or '').upper())
-            if not u:
-                s['change_type'] = 'NEW_STUDENT'
-            elif u.id in existing_marks:
-                s['change_type'] = 'UPDATE'
-            else:
-                s['change_type'] = 'NEW_MARK'
-
+        _annotate_import_diff(result, matched_subj)
         return Response(result)
     except Exception as e:
         return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -923,6 +928,12 @@ def import_marks_csv(request):
     try:
         content = file.read().decode('utf-8')
         result = parse_csv_marks(content, dry_run=dry_run)
+        matched_subj = None
+        if request.data.get('subject_id'):
+            cand = Subject.objects.filter(id=request.data.get('subject_id')).first()
+            if cand and _teacher_has_subject_access(request.user, cand.id):
+                matched_subj = cand
+        _annotate_import_diff(result, matched_subj)
         return Response(result)
     except Exception as e:
         return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -971,7 +982,7 @@ def commit_imported_marks(request):
 
     created_count = 0
     updated_count = 0
-    enrolled_count = 0
+    skipped_count = 0
     errors = []
 
     for s in students_data:
@@ -979,23 +990,17 @@ def commit_imported_marks(request):
         if not usn:
             continue
 
-        student = User.objects.filter(usn__iexact=usn).first()
+        # Never auto-create or auto-approve students from marksheet imports;
+        # students must register themselves and be approved by Admin first.
+        student = User.objects.filter(usn__iexact=usn, role='STUDENT').first()
         if not student:
-            name_str = (s.get('name') or usn).strip()
-            parts = name_str.split(None, 1)
-            student = User.objects.create(
-                usn=usn,
-                username=usn,
-                gmail=f'{usn.lower()}@placeholder.edu',
-                first_name=parts[0],
-                last_name=parts[1] if len(parts) > 1 else '',
-                role='STUDENT',
-                approval_status='APPROVED',
-                department=subject.department,
-                semester=subject.semester,
-                section=(s.get('section') or default_section or 'A').upper(),
-            )
-            enrolled_count += 1
+            skipped_count += 1
+            errors.append(f'{usn}: skipped (not registered yet)')
+            continue
+        if student.approval_status != 'APPROVED':
+            skipped_count += 1
+            errors.append(f'{usn}: skipped (approval status is {student.approval_status})')
+            continue
 
         if not _teacher_has_section_access(request.user, student.section):
             errors.append(f'{usn}: skipped (section {student.section} not assigned)')
@@ -1040,7 +1045,8 @@ def commit_imported_marks(request):
     return Response({
         'created': created_count,
         'updated': updated_count,
-        'enrolled': enrolled_count,
+        'skipped': skipped_count,
+        'enrolled': 0,
         'errors': errors,
     })
 

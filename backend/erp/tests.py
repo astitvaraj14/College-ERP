@@ -1002,6 +1002,18 @@ class ERPRBACAndWorkflowTests(TestCase):
         self.assertEqual(by_usn['1DB23CS107']['ia2'], 36.0)
         self.assertEqual(by_usn['1DB23CS108']['ia3'], 36.0)
 
+        # Pre-register & approve only 2 students; leave 1DB23CS108 unregistered to confirm NO auto-create/auto-approve
+        User.objects.create_user(
+            username='1DB23CS002', usn='1DB23CS002', gmail='s002@dbit.edu', password='password123',
+            first_name='Abhishek', last_name='Tonse', role='STUDENT', approval_status='APPROVED',
+            department=cse, semester=7, section='B',
+        )
+        User.objects.create_user(
+            username='1DB23CS107', usn='1DB23CS107', gmail='s107@dbit.edu', password='password123',
+            first_name='Kulakeerthi', last_name='K K', role='STUDENT', approval_status='APPROVED',
+            department=cse, semester=7, section='B',
+        )
+
         # Commit with IA reduced to 15 (* 0.375)
         commit_res = self.client.post('/api/import/commit/', {
             'subject_id': str(bcs701.id),
@@ -1010,7 +1022,10 @@ class ERPRBACAndWorkflowTests(TestCase):
             'students': res.data['students'],
         }, format='json')
         self.assertEqual(commit_res.status_code, 200, commit_res.content)
-        self.assertEqual(commit_res.data['enrolled'], 3)
+        self.assertEqual(commit_res.data['created'], 2)
+        self.assertEqual(commit_res.data['skipped'], 1)
+        self.assertEqual(commit_res.data['enrolled'], 0)
+        self.assertFalse(User.objects.filter(usn='1DB23CS108').exists())
         bcs701.refresh_from_db()
         self.assertEqual(bcs701.ia_reduced_to, 15)
         self.assertTrue(bcs701.has_lab)

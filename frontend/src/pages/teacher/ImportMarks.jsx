@@ -85,7 +85,10 @@ export default function ImportMarks() {
         ia_reduced_to: Number(iaReducedTo),
         students: preview.students,
       });
-      toast.success(`Committed! Created: ${data.created}, Updated: ${data.updated}, Auto-enrolled: ${data.enrolled}`);
+      toast.success(
+        `Committed! Saved: ${(data.created || 0) + (data.updated || 0)}` +
+        (data.skipped ? ` • Skipped (unregistered/pending): ${data.skipped}` : '')
+      );
       setPreview(null);
       loadSubjects();
     } catch (err) {
@@ -233,6 +236,12 @@ export default function ImportMarks() {
             </div>
           )}
 
+          {preview.students?.some((s) => s.change_type === 'UNREGISTERED' || s.change_type === 'PENDING_APPROVAL') && (
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
+              Only <b>registered &amp; approved</b> students will have marks imported. Unregistered or pending students in the PDF are skipped automatically until they register and are approved by Admin.
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b uppercase text-slate-500">
@@ -256,9 +265,13 @@ export default function ImportMarks() {
                     <td className="px-3 py-2">{s.name || '—'}</td>
                     <td className="px-3 py-2">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                        s.change_type === 'NEW_STUDENT' ? 'bg-purple-100 text-purple-700' :
+                        s.change_type === 'UNREGISTERED' ? 'bg-slate-200 text-slate-700' :
+                        s.change_type === 'PENDING_APPROVAL' ? 'bg-orange-100 text-orange-800' :
                         s.change_type === 'UPDATE' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
-                      }`}>{s.change_type}</span>
+                      }`}>
+                        {s.change_type === 'UNREGISTERED' ? 'NOT REGISTERED (SKIP)' :
+                         s.change_type === 'PENDING_APPROVAL' ? 'PENDING APPROVAL (SKIP)' : s.change_type}
+                      </span>
                     </td>
                     {['ia1', 'ia2', 'ia3', 'assignment', 'lab'].map((f) => (
                       <td key={f} className="px-3 py-2">
