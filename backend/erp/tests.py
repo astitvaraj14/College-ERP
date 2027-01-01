@@ -915,3 +915,108 @@ class ERPRBACAndWorkflowTests(TestCase):
         self.assertEqual(self.client.post(f'/api/subjects/{other_subj.id}/set_ia_scale/', {'ia_reduced_to': 15}, format='json').status_code, 404)
         self._login(stu.usn)
         self.assertEqual(self.client.post(f'/api/subjects/{subj.id}/set_ia_scale/', {'ia_reduced_to': 15}, format='json').status_code, 403)
+
+    def test_dbit_pdf_import_extracts_all_pages_and_commits_with_scale(self):
+        """Verify DBIT-format 2-page PDF with merged headers, blank T1, and 15/25 reduction commits cleanly."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        def _build_two_page_dbit_pdf():
+            # Minimal valid 2-page PDF with bordered table lines + text in DBIT marksheet coordinates
+            col_xs = [20, 48, 120, 230, 255, 280, 305, 355, 405, 455, 535, 600, 665, 730]
+
+            def draw_row(cmds, y_top, y_bot, cells):
+                cmds.append(f"20 {y_bot} {col_xs[-1] - 20} {y_top - y_bot} re S")
+                for x in col_xs[1:-1]:
+                    cmds.append(f"{x} {y_bot} m {x} {y_top} l S")
+                y_text = (y_top + y_bot) / 2 - 3
+                for idx, val in enumerate(cells):
+                    if not val:
+                        continue
+                    safe = str(val).replace('(', '\\(').replace(')', '\\)')
+                    cmds.append(f"BT /F1 7 Tf {col_xs[idx] + 3} {y_text} Td ({safe}) Tj ET")
+
+            p1 = [
+                "BT /F1 10 Tf 40 770 Td (DON BOSCO INSTITUTE OF TECHNOLOGY, BANGALORE-560074) Tj ET",
+                "BT /F1 9 Tf 40 755 Td (SEM : 7B Sub Code: BCS701 Sub Name: Internet of Things) Tj ET",
+            ]
+            # Two-row merged header
+            draw_row(p1, 740, 720, ["", "", "", "T1", "T2", "T3", "", "", "", "Proj", "Theory", "Practi", "Total"])
+            draw_row(p1, 720, 700, ["Sl. No.", "USN", "Student Name", "", "", "", "Out of 40 M", "Out of 15 M", "Out of 15 M", "ect+Assign(10)", "Total(25)", "cal(25)", "out of 50"])
+            # Row 1: full marks
+            draw_row(p1, 700, 682, ["1", "1DB23CS002", "ABHISHEK S TONSE", "40", "35", "34", "36.33", "14", "14", "10", "23.63", "25", "49"])
+            # Row 2: blank T1
+            draw_row(p1, 682, 664, ["28", "1DB23CS107", "KULAKEERTHI K K", "", "36", "22", "19.33", "7", "8", "10", "17.25", "25", "43"])
+
+            p2 = []
+            draw_row(p2, 740, 720, ["", "", "", "T1", "T2", "T3", "", "", "", "Proj", "Theory", "Practi", "Total"])
+            draw_row(p2, 720, 700, ["Sl. No.", "USN", "Student Name", "", "", "", "Out of 40 M", "Out of 15 M", "Out of 15 M", "ect+Assign(10)", "Total(25)", "cal(25)", "out of 50"])
+            draw_row(p2, 700, 682, ["29", "1DB23CS108", "KUSUMA M", "40", "36", "36", "37.33", "14", "14", "10", "24", "25", "49"])
+
+            s1 = "\n".join(p1).encode('latin-1')
+            s2 = "\n".join(p2).encode('latin-1')
+            objs = [
+                b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+                b"2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n",
+                b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+                b"4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>\nendobj\n",
+                b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+                f"6 0 obj\n<< /Length {len(s1)} >>\nstream\n".encode('latin-1') + s1 + b"\nendstream\nendobj\n",
+                f"7 0 obj\n<< /Length {len(s2)} >>\nstream\n".encode('latin-1') + s2 + b"\nendstream\nendobj\n",
+            ]
+            out = bytearray(b"%PDF-1.4\n")
+            offsets = []
+            for obj in objs:
+                offsets.append(len(out))
+                out.extend(obj)
+            xref_pos = len(out)
+            out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode('latin-1'))
+            for off in offsets:
+                out.extend(f"{off:010d} 00000 n \n".encode('latin-1'))
+            out.extend(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF".encode('latin-1'))
+            return bytes(out)
+
+        cse = Department.objects.get(code='CSE')
+        bcs701 = Subject.objects.create(
+            code='BCS701', name='Internet of Things', department=cse, semester=7, credits=4,
+            max_internal=50, max_external=100, has_assignment=True, has_project=False, has_lab=False,
+        )
+        self._login('ADM001')
+        pdf_bytes = _build_two_page_dbit_pdf()
+        res = self.client.post('/api/import/pdf/', {
+            'file': SimpleUploadedFile('iot_marks.pdf', pdf_bytes, content_type='application/pdf'),
+        }, format='multipart')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.data['subject_code'], 'BCS701')
+        self.assertEqual(res.data['subject_name'], 'Internet of Things')
+        self.assertEqual(res.data['semester'], 7)
+        self.assertEqual(res.data['section'], 'B')
+        self.assertEqual(res.data['matched_subject_id'], str(bcs701.id))
+        self.assertEqual(res.data['pages_processed'], 2)
+        self.assertEqual(len(res.data['students']), 3)
+
+        by_usn = {s['usn']: s for s in res.data['students']}
+        self.assertEqual(by_usn['1DB23CS002']['ia1'], 40.0)
+        self.assertEqual(by_usn['1DB23CS002']['assignment'], 10.0)
+        self.assertEqual(by_usn['1DB23CS002']['lab'], 25.0)
+        self.assertIsNone(by_usn['1DB23CS107']['ia1'])
+        self.assertEqual(by_usn['1DB23CS107']['ia2'], 36.0)
+        self.assertEqual(by_usn['1DB23CS108']['ia3'], 36.0)
+
+        # Commit with IA reduced to 15 (* 0.375)
+        commit_res = self.client.post('/api/import/commit/', {
+            'subject_id': str(bcs701.id),
+            'section': 'B',
+            'ia_reduced_to': 15,
+            'students': res.data['students'],
+        }, format='json')
+        self.assertEqual(commit_res.status_code, 200, commit_res.content)
+        self.assertEqual(commit_res.data['enrolled'], 3)
+        bcs701.refresh_from_db()
+        self.assertEqual(bcs701.ia_reduced_to, 15)
+        self.assertTrue(bcs701.has_lab)
+        # (40+35+34)/3 * 0.375 + 10 + 25 = 48.625 -> 48.62
+        m1 = Mark.objects.get(student__usn='1DB23CS002', subject=bcs701)
+        self.assertEqual(m1.total_internal, 48.62)
+        # (0+36+22)/3 * 0.375 + 10 + 25 = 42.25
+        m2 = Mark.objects.get(student__usn='1DB23CS107', subject=bcs701)
+        self.assertEqual(m2.total_internal, 42.25)

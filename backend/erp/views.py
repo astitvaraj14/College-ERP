@@ -862,13 +862,49 @@ class MarkViewSet(viewsets.ModelViewSet):
 @api_view(['POST'])
 @permission_classes([IsTeacherOrAdmin])
 def import_marks_pdf(request):
-    """Upload and extract marks from a multi-page PDF."""
+    """Upload and extract marks from a multi-page DBIT marksheet PDF."""
     file = request.FILES.get('file')
     if not file:
         return Response({'error': 'No file uploaded.'}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
         result = extract_marks_from_pdf(file.read())
+
+        matched_subj = None
+        if result.get('subject_code'):
+            qs = Subject.objects.filter(code__iexact=result['subject_code'])
+            if request.user.role == 'TEACHER':
+                qs = qs.filter(id__in=request.user.assigned_subjects.values_list('id', flat=True))
+            matched_subj = qs.first()
+        if not matched_subj and request.data.get('subject_id'):
+            cand = Subject.objects.filter(id=request.data.get('subject_id')).first()
+            if cand and _teacher_has_subject_access(request.user, cand.id):
+                matched_subj = cand
+
+        if matched_subj:
+            result['matched_subject_id'] = str(matched_subj.id)
+            result['matched_subject_code'] = matched_subj.code
+            result['matched_subject_name'] = matched_subj.name
+            result['ia_reduced_to'] = matched_subj.ia_reduced_to
+            result['max_internal'] = matched_subj.max_internal
+
+        usns = [s['usn'].upper() for s in result.get('students', []) if s.get('usn')]
+        existing_users = {u.usn.upper(): u for u in User.objects.filter(usn__in=usns)}
+        existing_marks = set()
+        if matched_subj and existing_users:
+            existing_marks = set(
+                Mark.objects.filter(subject=matched_subj, student_id__in=[u.id for u in existing_users.values()])
+                .values_list('student_id', flat=True)
+            )
+        for s in result.get('students', []):
+            u = existing_users.get((s.get('usn') or '').upper())
+            if not u:
+                s['change_type'] = 'NEW_STUDENT'
+            elif u.id in existing_marks:
+                s['change_type'] = 'UPDATE'
+            else:
+                s['change_type'] = 'NEW_MARK'
+
         return Response(result)
     except Exception as e:
         return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -910,6 +946,28 @@ def commit_imported_marks(request):
 
     if not _teacher_has_subject_access(request.user, subject.id):
         return Response({'error': 'Forbidden: unassigned subject.'}, status=status.HTTP_403_FORBIDDEN)
+
+    raw_scale = request.data.get('ia_reduced_to')
+    if raw_scale not in (None, '', 'null'):
+        try:
+            scale = int(raw_scale)
+        except (TypeError, ValueError):
+            return Response({'error': 'ia_reduced_to must be 15 or 25.'}, status=status.HTTP_400_BAD_REQUEST)
+        if scale not in (15, 25):
+            return Response({'error': 'ia_reduced_to must be 15 or 25.'}, status=status.HTTP_400_BAD_REQUEST)
+        subject.ia_reduced_to = scale
+
+    has_assign_data = any(s.get('assignment') is not None for s in students_data)
+    has_lab_data = any(s.get('lab') is not None for s in students_data)
+    subj_changed = raw_scale not in (None, '', 'null')
+    if has_assign_data and not subject.has_assignment:
+        subject.has_assignment = True
+        subj_changed = True
+    if has_lab_data and not subject.has_lab:
+        subject.has_lab = True
+        subj_changed = True
+    if subj_changed:
+        subject.save()
 
     created_count = 0
     updated_count = 0
