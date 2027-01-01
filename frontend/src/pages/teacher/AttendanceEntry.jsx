@@ -51,9 +51,9 @@ export default function AttendanceEntry() {
     setLoading(true);
     try {
       const [uRes, aRes, dRes] = await Promise.all([
-        userAPI.list({ role: 'STUDENT', approval_status: 'APPROVED', section, semester: subj?.semester }),
-        attendanceAPI.list({ subject: subjectId, section }),
-        dailyAttendanceAPI.list({ subject: subjectId, section, date }),
+        userAPI.list({ role: 'STUDENT', approval_status: 'APPROVED', section, semester: subj?.semester, page_size: 500 }),
+        attendanceAPI.list({ subject: subjectId, section, page_size: 500 }),
+        dailyAttendanceAPI.list({ subject: subjectId, section, date, page_size: 500 }),
       ]);
       const students = uRes.data.results || uRes.data || [];
       const atts = aRes.data.results || aRes.data || [];

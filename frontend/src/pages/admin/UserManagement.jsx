@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { userAPI, subjectAPI, departmentAPI } from '../../api';
 import { useRealtimeSync } from '../../hooks/useRealtimeSync';
 import toast from 'react-hot-toast';
-import { Users, Search, Trash2, BookOpen, X, Plus, ArrowUpCircle } from 'lucide-react';
+import { Users, Search, Trash2, BookOpen, X, Plus, ArrowUpCircle, PenLine } from 'lucide-react';
 
 export default function UserManagement() {
   const [users, setUsers] = useState([]);
@@ -20,10 +20,13 @@ export default function UserManagement() {
   const [promoteForm, setPromoteForm] = useState({ department: '', from_semester: 1, section: 'ALL' });
   const [promotePreview, setPromotePreview] = useState(null);
   const [promoting, setPromoting] = useState(false);
+  const [editUserModal, setEditUserModal] = useState(null);
+  const [editForm, setEditForm] = useState({ department: '', semester: 1, section: 'A' });
+  const [savingUser, setSavingUser] = useState(false);
 
   const load = useCallback((silent = false) => {
     if (!silent) setLoading(true);
-    const params = {};
+    const params = { page_size: 500 };
     Object.entries(filters).forEach(([k, v]) => { if (v) params[k] = v; });
     userAPI.list(params)
       .then((r) => setUsers(r.data.results || r.data || []))
@@ -97,6 +100,37 @@ export default function UserManagement() {
       load();
     } catch {
       toast.error('Failed to update assignments');
+    }
+  };
+
+  const openEditUser = (u) => {
+    setEditUserModal(u);
+    setEditForm({
+      department: u.department || (departments[0]?.id || ''),
+      semester: u.semester || 1,
+      section: u.section || 'A',
+    });
+  };
+
+  const saveEditUser = async (e) => {
+    e.preventDefault();
+    if (!editUserModal) return;
+    setSavingUser(true);
+    try {
+      const payload = {
+        department: editForm.department || null,
+        ...(editUserModal.role === 'STUDENT'
+          ? { semester: Number(editForm.semester), section: editForm.section }
+          : {}),
+      };
+      await userAPI.update(editUserModal.id, payload);
+      toast.success(`Updated ${editUserModal.usn}`);
+      setEditUserModal(null);
+      load();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Update failed');
+    } finally {
+      setSavingUser(false);
     }
   };
 
@@ -234,6 +268,11 @@ export default function UserManagement() {
                   {u.role === 'TEACHER' && (
                     <button onClick={() => openAssign(u)} className="text-blue-600 hover:underline text-xs font-medium inline-flex items-center gap-1">
                       <BookOpen size={14} /> Assign
+                    </button>
+                  )}
+                  {u.role === 'STUDENT' && (
+                    <button onClick={() => openEditUser(u)} className="text-blue-600 hover:underline text-xs font-medium inline-flex items-center gap-1">
+                      <PenLine size={13} /> Edit
                     </button>
                   )}
                   {u.role !== 'DEVELOPER' && (
@@ -420,6 +459,59 @@ export default function UserManagement() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Edit Student Semester / Section / Department Modal */}
+      {editUserModal && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <form onSubmit={saveEditUser} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-slate-800">Edit Student Details</h3>
+                <p className="text-xs text-slate-500 font-mono">{editUserModal.usn} • {editUserModal.full_name}</p>
+              </div>
+              <button type="button" onClick={() => setEditUserModal(null)}><X size={20} /></button>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Department</label>
+              <select
+                value={editForm.department}
+                onChange={(e) => setEditForm({ ...editForm, department: e.target.value })}
+                className="w-full px-3 py-2 border rounded-lg text-sm"
+              >
+                {departments.map((d) => <option key={d.id} value={d.id}>{d.code} – {d.name}</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Semester</label>
+                <select
+                  value={editForm.semester}
+                  onChange={(e) => setEditForm({ ...editForm, semester: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border rounded-lg text-sm"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => <option key={s} value={s}>Sem {s}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Section</label>
+                <select
+                  value={editForm.section}
+                  onChange={(e) => setEditForm({ ...editForm, section: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-lg text-sm"
+                >
+                  {['A', 'B', 'C', 'D'].map((s) => <option key={s} value={s}>Section {s}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditUserModal(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
+              <button type="submit" disabled={savingUser} className="px-4 py-2 text-sm bg-blue-700 text-white rounded-lg font-medium hover:bg-blue-800 disabled:opacity-50">
+                {savingUser ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

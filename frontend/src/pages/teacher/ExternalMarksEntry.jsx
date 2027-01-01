@@ -35,8 +35,8 @@ export default function ExternalMarksEntry() {
     const subj = subjects.find((s) => s.id === subjectId);
     try {
       const [uRes, mRes] = await Promise.all([
-        userAPI.list({ role: 'STUDENT', approval_status: 'APPROVED', section, semester: subj?.semester }),
-        marksAPI.list({ subject: subjectId, section }),
+        userAPI.list({ role: 'STUDENT', approval_status: 'APPROVED', section, semester: subj?.semester, page_size: 500 }),
+        marksAPI.list({ subject: subjectId, section, page_size: 500 }),
       ]);
       const students = uRes.data.results || uRes.data || [];
       const marks = mRes.data.results || mRes.data || [];

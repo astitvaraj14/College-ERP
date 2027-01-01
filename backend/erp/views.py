@@ -237,7 +237,7 @@ class UserViewSet(viewsets.ModelViewSet):
         if semester:
             qs = qs.filter(semester=semester)
         if section:
-            qs = qs.filter(section=section)
+            qs = qs.filter(section__iexact=section)
         if search:
             qs = qs.filter(
                 Q(usn__icontains=search) |
@@ -248,7 +248,7 @@ class UserViewSet(viewsets.ModelViewSet):
         return qs
 
     def get_serializer_class(self):
-        if self.action == 'retrieve':
+        if self.action in ('retrieve', 'update', 'partial_update'):
             return UserDetailSerializer
         return UserListSerializer
 

@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { subjectAPI, userAPI, marksAPI } from '../../api';
 import { useAuth } from '../../contexts/AuthContext';
+import { useRealtimeSync } from '../../hooks/useRealtimeSync';
 import toast from 'react-hot-toast';
 import { PenLine, Save, Search } from 'lucide-react';
 
@@ -9,6 +10,7 @@ export default function MarksEntry() {
   const [subjects, setSubjects] = useState([]);
   const [subjectId, setSubjectId] = useState('');
   const [section, setSection] = useState('A');
+  const [matchSem, setMatchSem] = useState(true);
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
   const [include, setInclude] = useState({ assignment: true, project: false, lab: false });
@@ -40,45 +42,61 @@ export default function MarksEntry() {
     });
   }, []);
 
-  const loadGrid = async () => {
+  const loadGrid = useCallback(async (silent = false) => {
     if (!subjectId) return;
     const subj = subjects.find((s) => s.id === subjectId);
-    if (subj) {
+    if (subj && !silent) {
       setInclude({ assignment: !!subj.has_assignment, project: !!subj.has_project, lab: !!subj.has_lab });
     }
     try {
+      const userParams = { role: 'STUDENT', approval_status: 'APPROVED', section, page_size: 500 };
+      if (matchSem && subj?.semester) userParams.semester = subj.semester;
       const [uRes, mRes] = await Promise.all([
-        userAPI.list({ role: 'STUDENT', approval_status: 'APPROVED', section, semester: subj?.semester }),
-        marksAPI.list({ subject: subjectId, section }),
+        userAPI.list(userParams),
+        marksAPI.list({ subject: subjectId, section, page_size: 500 }),
       ]);
       const students = uRes.data.results || uRes.data || [];
       const marks = mRes.data.results || mRes.data || [];
       const markMap = Object.fromEntries(marks.map((m) => [m.student, m]));
-      setRows(students.map((s) => {
-        const m = markMap[s.id] || {};
-        return {
-          student_id: s.id,
-          usn: s.usn,
-          name: s.full_name,
-          ia1: m.ia1 ?? '',
-          ia2: m.ia2 ?? '',
-          ia3: m.ia3 ?? '',
-          assignment: m.assignment ?? '',
-          project: m.project ?? '',
-          lab: m.lab ?? '',
-          total_internal: m.total_internal ?? '—',
-        };
-      }));
+      setRows((prev) => {
+        const prevMap = silent ? Object.fromEntries(prev.map((r) => [r.student_id, r])) : {};
+        return students.map((s) => {
+          const m = markMap[s.id] || {};
+          const existing = prevMap[s.id];
+          if (silent && existing && existing.dirty) {
+            return { ...existing, semester: s.semester };
+          }
+          return {
+            student_id: s.id,
+            usn: s.usn,
+            name: s.full_name,
+            semester: s.semester,
+            ia1: m.ia1 ?? '',
+            ia2: m.ia2 ?? '',
+            ia3: m.ia3 ?? '',
+            assignment: m.assignment ?? '',
+            project: m.project ?? '',
+            lab: m.lab ?? '',
+            total_internal: m.total_internal ?? '—',
+            dirty: false,
+          };
+        });
+      });
     } catch {
-      toast.error('Failed to load marks grid');
+      if (!silent) toast.error('Failed to load marks grid');
     }
-  };
+  }, [subjectId, section, matchSem, subjects]);
 
-  useEffect(() => { loadGrid(); }, [subjectId, section, subjects.length]);
+  useEffect(() => { loadGrid(false); }, [subjectId, section, matchSem, subjects.length]);
+
+  useRealtimeSync(() => loadGrid(true), [subjectId, section, matchSem], {
+    intervalMs: 8000,
+    enabled: Boolean(subjectId),
+  });
 
   const updateCell = (studentId, field, val) => {
     setRows((prev) =>
-      prev.map((row) => (row.student_id === studentId ? { ...row, [field]: val } : row))
+      prev.map((row) => (row.student_id === studentId ? { ...row, [field]: val, dirty: true } : row))
     );
   };
 
@@ -193,11 +211,15 @@ export default function MarksEntry() {
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap gap-4 items-center">
         <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} className="px-3 py-2 border rounded-lg text-sm min-w-[220px]">
-          {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} – {s.name}</option>)}
+          {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} – {s.name} (Sem {s.semester})</option>)}
         </select>
         <select value={section} onChange={(e) => setSection(e.target.value)} className="px-3 py-2 border rounded-lg text-sm">
           {allowedSections.map((s) => <option key={s} value={s}>Section {s}</option>)}
         </select>
+        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+          <input type="checkbox" checked={matchSem} onChange={(e) => setMatchSem(e.target.checked)} />
+          {currentSubject?.semester ? `Sem ${currentSubject.semester} only` : 'Match Semester'}
+        </label>
         <select
           value={iaScale}
           disabled={!subjectId || savingScale}
